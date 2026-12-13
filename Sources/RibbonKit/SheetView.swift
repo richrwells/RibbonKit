@@ -25,6 +25,9 @@ public struct SheetView<Top: View, Bottom: View>: View {
     private let border = Color(red: 216/255, green: 218/255, blue: 221/255)
     private let stripe = Color(red: 244/255, green: 245/255, blue: 246/255)
     @State private var hOffset: CGFloat = 0
+    @State private var sortColumn: Int? = nil
+    @State private var sortAscending = false
+    private let topID = "sheet.top"
 
     public init(rows: [SheetRow], title0: String = "", titles: [String] = [], subtitles: [String] = [],
                 accent: Color = Color(red: 0, green: 82/255, blue: 136/255),
@@ -56,9 +59,32 @@ public struct SheetView<Top: View, Bottom: View>: View {
             ? rows.map { $0.list }
             : rows.map { $0.values.indices.contains(index - 1) ? $0.values[index - 1] : "" }
         let longest = ([header, sub] + cells).map { CGFloat($0.count) }.max() ?? 1
-        let natural = max(72, longest * 9 + 20)
+        let natural = max(72, longest * 9 + 20 + caretRoom)
         let cap = index == 0 ? screen * 0.40 : screen * 0.60
         return min(natural, cap)
+    }
+
+    /// Extra width per column so the sort caret never covers the title.
+    private let caretRoom: CGFloat = 12
+
+    private func cellText(_ row: SheetRow, _ index: Int) -> String {
+        index == 0 ? row.list : (row.values.indices.contains(index - 1) ? row.values[index - 1] : "")
+    }
+
+    /// Rows in display order. Unsorted until a header is tapped.
+    private var displayRows: [SheetRow] {
+        guard let col = sortColumn, col < columnCount else { return rows }
+        return SheetSort.order(rows.map { cellText($0, col) }, ascending: sortAscending).map { rows[$0] }
+    }
+
+    /// First tap: number columns descending, text columns A–Z. Same column again: flip.
+    private func tapHeader(_ index: Int) {
+        if sortColumn == index {
+            sortAscending.toggle()
+        } else {
+            sortColumn = index
+            sortAscending = SheetSort.isTextColumn(rows.map { cellText($0, index) })
+        }
     }
 
     private func widths(for screen: CGFloat) -> [CGFloat] {
@@ -67,64 +93,89 @@ public struct SheetView<Top: View, Bottom: View>: View {
 
     private func sheet(width: CGFloat, textScale: CGFloat) -> some View {
         let w = widths(for: width)
-        return VStack(spacing: 0) {
-            HStack(alignment: .top, spacing: 0) {
-                Color.clear.frame(width: w[0], height: 1)
-                    .overlay(alignment: .topLeading) { header(0, width: w[0]) }
-                    .frame(width: w[0])
+        let shown = displayRows
+        return ScrollViewReader { proxy in
+            VStack(spacing: 0) {
                 HStack(alignment: .top, spacing: 0) {
-                    ForEach(1..<columnCount, id: \.self) { i in
-                        header(i, width: w[i]).frame(width: w[i])
-                    }
-                }
-                .offset(x: -hOffset)
-                .frame(width: max(width - w[0], 0), alignment: .leading)
-                .clipped()
-            }
-            ScrollView(.vertical, showsIndicators: true) {
-                HStack(alignment: .top, spacing: 0) {
-                    dataColumn(0, width: w[0]).frame(minWidth: w[0], maxWidth: w[0])
-                    ScrollView(.horizontal, showsIndicators: true) {
-                        HStack(alignment: .top, spacing: 0) {
-                            ForEach(1..<columnCount, id: \.self) { i in
-                                dataColumn(i, width: w[i]).frame(width: w[i])
-                            }
+                    Color.clear.frame(width: w[0], height: 1)
+                        .overlay(alignment: .topLeading) { header(0, width: w[0]) }
+                        .frame(width: w[0])
+                    HStack(alignment: .top, spacing: 0) {
+                        ForEach(1..<columnCount, id: \.self) { i in
+                            header(i, width: w[i]).frame(width: w[i])
                         }
-                        .background(SheetOffsetProbe { hOffset = $0 })
                     }
+                    .offset(x: -hOffset)
+                    .frame(width: max(width - w[0], 0), alignment: .leading)
+                    .clipped()
+                    .contentShape(Rectangle()) // headers scrolled out of view must not catch taps
+                }
+                ScrollView(.vertical, showsIndicators: true) {
+                    HStack(alignment: .top, spacing: 0) {
+                        dataColumn(0, rows: shown, width: w[0]).frame(minWidth: w[0], maxWidth: w[0])
+                        ScrollView(.horizontal, showsIndicators: true) {
+                            HStack(alignment: .top, spacing: 0) {
+                                ForEach(1..<columnCount, id: \.self) { i in
+                                    dataColumn(i, rows: shown, width: w[i]).frame(width: w[i])
+                                }
+                            }
+                            .background(SheetOffsetProbe { hOffset = $0 })
+                        }
+                    }
+                    .id(topID)
                 }
             }
+            .onChange(of: sortColumn) { _, _ in proxy.scrollTo(topID, anchor: .top) }
+            .onChange(of: sortAscending) { _, _ in proxy.scrollTo(topID, anchor: .top) }
         }
         .id(columnCount)
         .onAppear { hOffset = 0 }
         .frame(maxWidth: width)
     }
 
-    private func dataColumn(_ index: Int, width: CGFloat) -> some View {
+    private func dataColumn(_ index: Int, rows: [SheetRow], width: CGFloat) -> some View {
         VStack(spacing: 0) {
             ForEach(rows) { row in
-                let text = index == 0 ? row.list : (row.values.indices.contains(index - 1) ? row.values[index - 1] : "")
-                cell(text, width: width, weight: .regular, fill: .white)
+                cell(cellText(row, index), width: width, weight: .regular, fill: .white)
             }
         }
     }
 
     private func header(_ index: Int, width: CGFloat) -> some View {
-        VStack(spacing: 0) {
-            cell(titles.indices.contains(index) ? titles[index] : "", width: width, weight: .semibold, fill: stripe)
-            if showSubtitles {
-                cell(subtitles.indices.contains(index) ? subtitles[index] : "", width: width, weight: .regular, fill: stripe)
+        let title = titles.indices.contains(index) ? titles[index] : ""
+        let active = sortColumn == index
+        return Button { tapHeader(index) } label: {
+            VStack(spacing: 0) {
+                cell(title, width: width, weight: .semibold, fill: stripe, inset: caretRoom)
+                    .overlay(alignment: .trailing) {
+                        if active {
+                            Image(systemName: sortAscending ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(accent)
+                                .padding(.trailing, 4)
+                        }
+                    }
+                if showSubtitles {
+                    cell(subtitles.indices.contains(index) ? subtitles[index] : "", width: width, weight: .regular, fill: stripe)
+                }
             }
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityValue(active ? (sortAscending ? "Sorted ascending" : "Sorted descending") : "")
+        .accessibilityHint("Sorts the sheet by this column")
     }
 
-    private func cell(_ text: String, width: CGFloat, weight: Font.Weight, fill: Color) -> some View {
+    /// `inset` keeps text clear of both edges so a centered title never sits under the caret.
+    private func cell(_ text: String, width: CGFloat, weight: Font.Weight, fill: Color, inset: CGFloat = 0) -> some View {
         Text(text)
             .font(.system(size: 15, weight: weight))
             .foregroundStyle(Color.black)
             .lineLimit(3)
             .minimumScaleFactor(0.6)
             .multilineTextAlignment(.center)
+            .padding(.horizontal, inset)
             .frame(width: width, height: 52)
             .background(fill)
             .overlay(Rectangle().stroke(border, lineWidth: 0.5))
