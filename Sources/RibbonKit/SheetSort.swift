@@ -12,6 +12,8 @@ import Foundation
 /// - Blank cells ("", "—", "–", "-") always go to the bottom, in either direction.
 /// - In a number column, cells with no leading number go after the numbers and before the blanks.
 /// - Equal cells keep their original row order.
+/// - A caller can supply its own sort numbers for a column (`SheetRow.sortValues`).
+///   That column then sorts as a number column on those values; rows without one go to the bottom.
 enum SheetSort {
     enum Key: Equatable {
         case number(Double)
@@ -68,6 +70,18 @@ enum SheetSort {
         case .number: return 0
         case .text: return 1
         case .blank: return 2
+        }
+    }
+
+    /// Row indices in display order for caller-supplied sort numbers. Nil goes to the bottom.
+    static func order(numbers: [Double?], ascending: Bool) -> [Int] {
+        numbers.indices.sorted { a, b in
+            switch (numbers[a], numbers[b]) {
+            case let (x?, y?) where x != y: return ascending ? x < y : x > y
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default: return a < b
+            }
         }
     }
 

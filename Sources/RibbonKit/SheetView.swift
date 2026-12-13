@@ -5,11 +5,16 @@ public struct SheetRow: Identifiable, Equatable {
     public let id: String
     public let list: String
     public let values: [String]
+    /// Optional sort value for each data column, matching `values` by position.
+    /// When any row gives a value for a column, that column sorts by these numbers
+    /// instead of its text (for ranked words like No / Some / Yes / Very). Rows with nil go to the bottom.
+    public let sortValues: [Double?]
 
-    public init(id: String, list: String, values: [String]) {
+    public init(id: String, list: String, values: [String], sortValues: [Double?] = []) {
         self.id = id
         self.list = list
         self.values = Array(values.prefix(4))
+        self.sortValues = Array(sortValues.prefix(4))
     }
 }
 
@@ -71,19 +76,28 @@ public struct SheetView<Top: View, Bottom: View>: View {
         index == 0 ? row.list : (row.values.indices.contains(index - 1) ? row.values[index - 1] : "")
     }
 
+    /// Caller-supplied sort values for a data column, or nil when no row gives one.
+    private func sortValues(_ index: Int) -> [Double?]? {
+        guard index > 0 else { return nil }
+        let v = rows.map { $0.sortValues.indices.contains(index - 1) ? $0.sortValues[index - 1] : nil }
+        return v.contains { $0 != nil } ? v : nil
+    }
+
     /// Rows in display order. Unsorted until a header is tapped.
     private var displayRows: [SheetRow] {
         guard let col = sortColumn, col < columnCount else { return rows }
-        return SheetSort.order(rows.map { cellText($0, col) }, ascending: sortAscending).map { rows[$0] }
+        let order = sortValues(col).map { SheetSort.order(numbers: $0, ascending: sortAscending) }
+            ?? SheetSort.order(rows.map { cellText($0, col) }, ascending: sortAscending)
+        return order.map { rows[$0] }
     }
 
-    /// First tap: number columns descending, text columns A–Z. Same column again: flip.
+    /// First tap: number columns (and columns with sort values) descending, text columns A–Z. Same column again: flip.
     private func tapHeader(_ index: Int) {
         if sortColumn == index {
             sortAscending.toggle()
         } else {
             sortColumn = index
-            sortAscending = SheetSort.isTextColumn(rows.map { cellText($0, index) })
+            sortAscending = sortValues(index) == nil && SheetSort.isTextColumn(rows.map { cellText($0, index) })
         }
     }
 

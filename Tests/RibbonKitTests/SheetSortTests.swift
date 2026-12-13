@@ -40,6 +40,13 @@ final class SheetSortTests: XCTestCase {
         XCTAssertEqual(SheetSort.order(cells, ascending: false), [3, 0, 1, 2])
     }
 
+    func testCallerSortValuesRankWords() {
+        // No / Some / Yes / Very ranked 0...3, one row with no value.
+        let ranks: [Double?] = [0, 3, nil, 1, 2]
+        XCTAssertEqual(SheetSort.order(numbers: ranks, ascending: false), [1, 4, 3, 0, 2])
+        XCTAssertEqual(SheetSort.order(numbers: ranks, ascending: true), [0, 3, 4, 1, 2])
+    }
+
     func testTiesKeepOriginalOrder() {
         let cells = ["20", "10", "20", "10"]
         XCTAssertEqual(SheetSort.order(cells, ascending: false), [0, 2, 1, 3])
